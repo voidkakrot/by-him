@@ -3,88 +3,63 @@
   <head>
     <meta property="og:site_name" content="BY HIM">
 <script id="jin-ai">
+
+<script id="jin-ai">
 (() => {
-  const KEY = "AQ.Ab8RN6JR-DQ6cFWbDwTNYdiDUwDcOCOhddKU58VFLHGlFde9Kw";
-  const EP = {
-    gemini: {url: m => 'https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', models: ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]},
-    vertex: {url: m => 'https://aiplatform.googleapis.com/v1/publishers/google/models/' + m + ':generateContent', models: ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]}
-  };
-  let mode = 'gemini';
-  const _f = window.fetch.bind(window);
-  const bad = m => ({ok: false, json: async () => ({error: {message: m}})});
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const isKeyErr = (st, m) => /api key|API_KEY|credential|permission|forbidden|referer|unauthenticated/i.test(String(m || '')) || st === 401 || st === 403;
-  function friendly(status, msg) {
-    msg = String(msg || '');
-    if (status === 429 || /quota|exhausted|rate/i.test(msg)) return 'JIN عليه ضغط دلوقتي، جرّب تاني بعد دقيقة';
-    if (isKeyErr(status, msg)) return 'فيه مشكلة في إعدادات JIN، بلّغ الأستاذ عمر';
-    if (status === 503 || status === 500) return 'JIN مشغول شوية، جرّب تاني';
-    return msg || 'حصل خطأ في الاتصال';
-  }
-  async function once(m, payload) {
-    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 50000);
+  const API = "https://by-him-jin.omarkakrotot.workers.dev";
+  const _fetch = window.fetch.bind(window);
+
+  const bad = (message) => ({
+    ok: false,
+    status: 500,
+    json: async () => ({
+      error: { message }
+    })
+  });
+
+  async function call(body) {
     try {
-      const r = await _f(EP[mode].url(m), {
-        method: 'POST', signal: ctl.signal,
-        headers: {'Content-Type': 'application/json', 'x-goog-api-key': KEY},
-        body: JSON.stringify(payload)
+      const response = await _fetch(API, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(body)
       });
-      const j = await r.json().catch(() => ({}));
-      return {r, j};
-    } finally { clearTimeout(t); }
+
+      const data = await response.json();
+
+      if (!response.ok || data.error) {
+        return bad(
+          data.error?.message || "JIN connection failed"
+        );
+      }
+
+      return {
+        ok: true,
+        status: response.status,
+        json: async () => data
+      };
+
+    } catch (error) {
+      return bad("تعذر الاتصال بخادم JIN");
+    }
   }
-  async function run(payload) {
-    let lastErr = 'حصل خطأ في الاتصال', lastStatus = 0;
-    const models = EP[mode].models;
-    for (let i = 0; i < models.length; i++) {
-      for (let a = 0; a < 2; a++) {
-        try {
-          const {r, j} = await once(models[i], payload);
-          if (r.ok && !j.error) {
-            const c = j.candidates && j.candidates[0];
-            const text = ((c && c.content && c.content.parts) || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
-            if (text) return {text};
-            lastErr = 'JIN مردّش، جرّب تاني'; break;
-          }
-          lastStatus = r.status; lastErr = (j.error && j.error.message) || lastErr;
-          if (isKeyErr(r.status, lastErr) || r.status === 400) return {err: lastErr, status: r.status, auth: isKeyErr(r.status, lastErr) || /not valid/i.test(lastErr)};
-          if (r.status === 404) break;
-          if (r.status === 429 || r.status >= 500) { if (a === 0) await sleep(900); else break; } else break;
-        } catch (e) { lastErr = 'تعذّر الاتصال بـ JIN'; if (a === 0) await sleep(600); }
+
+  window.fetch = (url, options = {}) => {
+    if (url === "jin://chat") {
+      try {
+        return call(JSON.parse(options.body || "{}"));
+      } catch {
+        return Promise.resolve(bad("Invalid request"));
       }
     }
-    return {err: lastErr, status: lastStatus};
-  }
-  async function call(b) {
-    if (!KEY || KEY.indexOf('__PUT') === 0) return bad('JIN لسه مش متفعّل');
-    const msgs = b.messages || [];
-    const sys = msgs.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
-    const contents = [];
-    msgs.filter(m => m.role !== 'system').forEach(m => {
-      const role = m.role === 'assistant' ? 'model' : 'user', t = String(m.content || '');
-      const last = contents[contents.length - 1];
-      if (last && last.role === role) last.parts[0].text += '\n' + t; else contents.push({role, parts: [{text: t}]})
-    });
-    if (!contents.length) return bad('رسالة فاضية');
-    const gc = {
-      temperature: b.temperature != null ? b.temperature : 0.6, topP: 0.95,
-      maxOutputTokens: Math.min(Math.max((b.max_tokens || 1000) * 5, b.json ? 4096 : 2048), 8192)
-    };
-    if (b.json) gc.responseMimeType = 'application/json';
-    const payload = {systemInstruction: {parts: [{text: sys}]}, contents, generationConfig: gc};
-    let res = await run(payload);
-    if (res.err && res.auth) {
-      const prev = mode;
-      mode = prev === 'gemini' ? 'vertex' : 'gemini';
-      const res2 = await run(payload);
-      if (res2.text) res = res2; else { mode = prev; if (!res2.auth) res = res2; }
-    }
-    if (res.text) return {ok: true, json: async () => ({choices: [{message: {content: res.text}}]})};
-    return bad(friendly(res.status, res.err));
-  }
-  window.fetch = (u, o) => u === 'jin://chat' ? call(JSON.parse(o.body)) : _f(u, o);
+
+    return _fetch(url, options);
+  };
 })();
 </script>
+
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
